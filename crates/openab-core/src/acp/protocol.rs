@@ -210,6 +210,9 @@ pub struct TurnResult {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
+    pub cached_read_tokens: Option<u64>,
+    pub cached_write_tokens: Option<u64>,
+    pub thought_tokens: Option<u64>,
 }
 
 impl TurnResult {
@@ -233,11 +236,17 @@ pub fn parse_turn_result(result: &Value) -> TurnResult {
     let input_tokens = usage.and_then(|u| u.get("inputTokens")).and_then(|v| v.as_u64());
     let output_tokens = usage.and_then(|u| u.get("outputTokens")).and_then(|v| v.as_u64());
     let total_tokens = usage.and_then(|u| u.get("totalTokens")).and_then(|v| v.as_u64());
+    let cached_read_tokens = usage.and_then(|u| u.get("cachedReadTokens")).and_then(|v| v.as_u64());
+    let cached_write_tokens = usage.and_then(|u| u.get("cachedWriteTokens")).and_then(|v| v.as_u64());
+    let thought_tokens = usage.and_then(|u| u.get("thoughtTokens")).and_then(|v| v.as_u64());
     TurnResult {
         stop_reason,
         input_tokens,
         output_tokens,
         total_tokens,
+        cached_read_tokens,
+        cached_write_tokens,
+        thought_tokens,
     }
 }
 
@@ -587,6 +596,78 @@ mod tests {
         let result = json!({"stopReason": "max_tokens", "usage": {"inputTokens": 10, "outputTokens": 0, "totalTokens": 10}});
         let tr = parse_turn_result(&result);
         assert!(!tr.is_silent_failure());
+    }
+
+    #[test]
+    fn turn_result_full_usage_field_set() {
+        let result = json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 5028,
+                "outputTokens": 142,
+                "totalTokens": 5170,
+                "cachedReadTokens": 4800,
+                "cachedWriteTokens": 12,
+                "thoughtTokens": 96
+            }
+        });
+        let tr = parse_turn_result(&result);
+        assert_eq!(tr.input_tokens, Some(5028));
+        assert_eq!(tr.output_tokens, Some(142));
+        assert_eq!(tr.total_tokens, Some(5170));
+        assert_eq!(tr.cached_read_tokens, Some(4800));
+        assert_eq!(tr.cached_write_tokens, Some(12));
+        assert_eq!(tr.thought_tokens, Some(96));
+        assert!(!tr.is_silent_failure());
+    }
+
+    #[test]
+    fn turn_result_null_usage_all_absent() {
+        // codex-acp sends `"usage": null` when no token event arrived.
+        let result = json!({"stopReason": "end_turn", "usage": null});
+        let tr = parse_turn_result(&result);
+        assert_eq!(tr.stop_reason.as_deref(), Some("end_turn"));
+        assert_eq!(tr.input_tokens, None);
+        assert_eq!(tr.output_tokens, None);
+        assert_eq!(tr.total_tokens, None);
+        assert_eq!(tr.cached_read_tokens, None);
+        assert_eq!(tr.cached_write_tokens, None);
+        assert_eq!(tr.thought_tokens, None);
+        assert!(!tr.is_silent_failure());
+    }
+
+    #[test]
+    fn turn_result_optional_fields_omitted() {
+        // opencode omits cache/thought fields when they are 0 — parsed as
+        // absent, never coerced to zero.
+        let result = json!({"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 50, "totalTokens": 60}});
+        let tr = parse_turn_result(&result);
+        assert_eq!(tr.cached_read_tokens, None);
+        assert_eq!(tr.cached_write_tokens, None);
+        assert_eq!(tr.thought_tokens, None);
+        assert!(!tr.is_silent_failure());
+    }
+
+    #[test]
+    fn turn_result_malformed_values_absent() {
+        // Non-numeric, negative, or wrongly-typed values parse to absent.
+        let result = json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": "many",
+                "outputTokens": -5,
+                "totalTokens": 1.5,
+                "cachedReadTokens": null,
+                "thoughtTokens": {"nested": 1}
+            }
+        });
+        let tr = parse_turn_result(&result);
+        assert_eq!(tr.input_tokens, None);
+        assert_eq!(tr.output_tokens, None);
+        assert_eq!(tr.total_tokens, None);
+        assert_eq!(tr.cached_read_tokens, None);
+        assert_eq!(tr.cached_write_tokens, None);
+        assert_eq!(tr.thought_tokens, None);
     }
 
     #[test]
