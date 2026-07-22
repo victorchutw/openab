@@ -712,6 +712,7 @@ impl AdapterRouter {
         self.pool
             .with_connection(thread_key, |conn| {
                 let content_blocks = content_blocks.clone();
+                let turn_thread_key = thread_key.to_string();
                 Box::pin(async move {
                     let reset = conn.session_reset;
                     conn.session_reset = false;
@@ -1066,6 +1067,22 @@ impl AdapterRouter {
                         handle.abort();
                         let _ = handle.await;
                     }
+
+                    // Per-turn usage record: exactly one line per finalized turn,
+                    // absent fields omitted (never invented). The message text and
+                    // field names are a parse contract for downstream log consumers.
+                    tracing::info!(
+                        thread_key = turn_thread_key.as_str(),
+                        session_id = conn.acp_session_id.as_deref(),
+                        stop_reason = turn_result.stop_reason.as_deref(),
+                        input_tokens = turn_result.input_tokens,
+                        output_tokens = turn_result.output_tokens,
+                        total_tokens = turn_result.total_tokens,
+                        cached_read_tokens = turn_result.cached_read_tokens,
+                        cached_write_tokens = turn_result.cached_write_tokens,
+                        thought_tokens = turn_result.thought_tokens,
+                        "turn completed"
+                    );
 
                     // In send-once mode, deliver only the final answer block —
                     // the text after the last tool call — so inter-tool narration
@@ -2435,6 +2452,7 @@ mod directive_tests {
             output_tokens: Some(0),
             input_tokens: Some(0),
             total_tokens: Some(0),
+            ..TurnResult::default()
         };
         let result = classify_empty_turn(None, &tr);
         assert_eq!(result, SILENT_FAILURE_MSG);
@@ -2447,6 +2465,7 @@ mod directive_tests {
             output_tokens: Some(0),
             input_tokens: Some(150),
             total_tokens: Some(150),
+            ..TurnResult::default()
         };
         let result = classify_empty_turn(None, &tr);
         assert_eq!(result, SILENT_FAILURE_MSG);
@@ -2459,6 +2478,7 @@ mod directive_tests {
             output_tokens: Some(0),
             input_tokens: Some(0),
             total_tokens: Some(0),
+            ..TurnResult::default()
         };
         let result = classify_empty_turn(Some("Agent process died"), &tr);
         assert_eq!(result, "⚠️ Agent process died");
@@ -2478,6 +2498,7 @@ mod directive_tests {
             output_tokens: Some(50),
             input_tokens: Some(10),
             total_tokens: Some(60),
+            ..TurnResult::default()
         };
         let result = classify_empty_turn(None, &tr);
         assert_eq!(result, "_(no response)_");
@@ -2490,6 +2511,7 @@ mod directive_tests {
             output_tokens: Some(0),
             input_tokens: Some(10),
             total_tokens: Some(10),
+            ..TurnResult::default()
         };
         let result = classify_empty_turn(None, &tr);
         assert_eq!(result, "_(no response)_");
