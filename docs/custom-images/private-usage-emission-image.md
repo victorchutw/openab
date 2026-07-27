@@ -53,7 +53,7 @@ The owner supplies the published digest out of band. Always use the immutable
 
 ```bash
 IMAGE_NAME='ghcr.io/victorchutw/openab'
-IMAGE_TAG='0.10.0-beta.2-codex-usage.7'
+IMAGE_TAG='0.10.0-beta.2-codex-usage.8'
 IMAGE_DIGEST='sha256:<digest-provided-by-owner>'
 IMAGE_REF="${IMAGE_NAME}:${IMAGE_TAG}@${IMAGE_DIGEST}"
 
@@ -115,7 +115,7 @@ imagePullSecrets:
 
 agents:
   codex:
-    image: "ghcr.io/victorchutw/openab:0.10.0-beta.2-codex-usage.7@sha256:<digest-provided-by-owner>"
+    image: "ghcr.io/victorchutw/openab:0.10.0-beta.2-codex-usage.8@sha256:<digest-provided-by-owner>"
 ```
 
 Confirm the running pod reports the same image ID:
