@@ -52,7 +52,7 @@ test "$(grep -Fc 'fetch-depth: 2' "$workflow")" = 2 \
   || fail "each exact source checkout must fetch its fixed parent"
 grep -F 'release/usage-emission-v0.10.0-beta.2' "$workflow" >/dev/null \
   || fail "workflow does not name the fixed release branch"
-grep -F 'usage-emission-v0.10.0-beta.2.6' "$workflow" >/dev/null \
+grep -F 'usage-emission-v0.10.0-beta.2.7' "$workflow" >/dev/null \
   || fail "workflow does not name the fixed annotated tag"
 grep -F 'ubuntu-24.04-arm' "$workflow" >/dev/null \
   || fail "workflow does not validate on a native arm64 runner"
