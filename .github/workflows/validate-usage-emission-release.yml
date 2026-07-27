@@ -5,17 +5,17 @@ on:
     branches:
       - release/usage-emission-v0.10.0-beta.2
     tags:
-      - usage-emission-v0.10.0-beta.2.2
+      - usage-emission-v0.10.0-beta.2.3
 
 concurrency:
-  group: usage-emission-v0.10.0-beta.2.2
+  group: usage-emission-v0.10.0-beta.2.3
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
-  RELEASE_DIR: release/usage-emission-v0.10.0-beta.2.2
+  RELEASE_DIR: release/usage-emission-v0.10.0-beta.2.3
 
 jobs:
   contract:
