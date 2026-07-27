@@ -1,0 +1,373 @@
+name: Publish usage-emission image
+
+on:
+  push:
+    branches:
+      - release/usage-emission-v0.10.0-beta.2
+    tags:
+      - usage-emission-v0.10.0-beta.2.1
+
+concurrency:
+  group: usage-emission-v0.10.0-beta.2.1
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_DIR: release/usage-emission-v0.10.0-beta.2.1
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    outputs:
+      source_commit: ${{ steps.metadata.outputs.source_commit }}
+      source_parent: ${{ steps.metadata.outputs.source_parent }}
+      image: ${{ steps.metadata.outputs.image }}
+      image_tag: ${{ steps.metadata.outputs.image_tag }}
+      release_tag: ${{ steps.metadata.outputs.release_tag }}
+      openab_version: ${{ steps.metadata.outputs.openab_version }}
+      npm_version: ${{ steps.metadata.outputs.npm_version }}
+      codex_acp_version: ${{ steps.metadata.outputs.codex_acp_version }}
+      codex_version: ${{ steps.metadata.outputs.codex_version }}
+      trivy_image: ${{ steps.metadata.outputs.trivy_image }}
+    steps:
+      - name: Check out release material
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the fixed release contract
+        run: "$RELEASE_DIR/test-contract.sh"
+
+      - name: Validate release metadata and lineage
+        id: metadata
+        env:
+          CHECK_REMOTE: "1"
+        run: "$RELEASE_DIR/validate-release.sh"
+
+  source-tests:
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out release material
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check out the exact patched source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
+          path: source
+          persist-credentials: false
+
+      - name: Verify exact source lineage
+        env:
+          SOURCE_COMMIT: ${{ needs.contract.outputs.source_commit }}
+          SOURCE_PARENT: ${{ needs.contract.outputs.source_parent }}
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git -C source rev-parse HEAD^)" = "$SOURCE_PARENT"
+          test -z "$(git -C source status --porcelain)"
+
+      - name: Stage the audited lockfile normalization
+        run: $RELEASE_DIR/stage-build-context.sh source
+
+      - name: Run openab-core tests
+        run: |
+          docker run --rm \
+            -e CARGO_HOME=/tmp/cargo \
+            -v "$GITHUB_WORKSPACE/source:/work" \
+            -w /work \
+            rust:1-bookworm@sha256:77fac8b98f9f46062bb680b6d25d5bcaabfc400143952ebc572e924bcbedc3fa \
+            cargo test --locked --package openab-core
+
+      - name: Confirm tests did not change tracked source
+        run: |
+          set -euo pipefail
+          git -C source diff --unified=1 -- Cargo.lock \
+            | cmp "$RELEASE_DIR/Cargo.lock.patch" -
+          git -C source diff --exit-code -- Cargo.toml crates src
+
+  verify-image:
+    needs: contract
+    timeout-minutes: 75
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out release material
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check out the exact patched source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
+          path: source
+          persist-credentials: false
+
+      - name: Stage release packaging around the exact source
+        run: $RELEASE_DIR/stage-build-context.sh source
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+
+      - name: Build native candidate
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: source
+          file: source/.release/Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: openab-usage-emission-candidate:${{ matrix.arch }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=usage-emission-${{ matrix.arch }}
+          cache-to: type=gha,scope=usage-emission-${{ matrix.arch }},mode=max
+
+      - name: Smoke-test native runtime
+        run: >-
+          "$RELEASE_DIR/smoke-image.sh"
+          "openab-usage-emission-candidate:${{ matrix.arch }}"
+          "${{ matrix.platform }}"
+
+      - name: Scan native runtime
+        run: >-
+          "$RELEASE_DIR/scan-image.sh"
+          "openab-usage-emission-candidate:${{ matrix.arch }}"
+          "$RUNNER_TEMP/trivy-cache"
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs:
+      - contract
+      - source-tests
+      - verify-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - name: Check out release material
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Revalidate annotated tag authorization
+        env:
+          CHECK_REMOTE: "1"
+        run: "$RELEASE_DIR/validate-release.sh"
+
+      - name: Check out the exact patched source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
+          path: source
+          persist-credentials: false
+
+      - name: Stage release packaging around the exact source
+        run: $RELEASE_DIR/stage-build-context.sh source
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite the immutable release tag
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          IMAGE_TAG: ${{ needs.contract.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE:$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$IMAGE_TAG already exists and is immutable"
+            exit 1
+          fi
+
+      - name: Build and push the canonical multi-architecture candidate
+        id: publish
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: source
+          file: source/.release/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ needs.contract.outputs.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.title=OpenAB usage-emission
+            org.opencontainers.image.description=OpenAB v0.10.0-beta.2 with parseable per-turn usage logs
+            org.opencontainers.image.version=${{ needs.contract.outputs.image_tag }}
+            org.opencontainers.image.revision=${{ needs.contract.outputs.source_commit }}
+            org.opencontainers.image.licenses=MIT
+          provenance: mode=max
+          sbom: true
+          cache-from: |
+            type=gha,scope=usage-emission-amd64
+            type=gha,scope=usage-emission-arm64
+
+      - name: Verify candidate manifest platforms, SBOM, and provenance records
+        id: manifest
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          EXPECTED_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image_ref="$IMAGE@$EXPECTED_DIGEST"
+          docker buildx imagetools inspect "$image_ref" --raw > "$RUNNER_TEMP/manifest.json"
+          jq -e '
+            [
+              .manifests[]
+              | select(.platform.os == "linux")
+              | select(.platform.architecture == "amd64" or .platform.architecture == "arm64")
+              | .platform.architecture
+            ]
+            | sort == ["amd64", "arm64"]
+          ' "$RUNNER_TEMP/manifest.json"
+          jq -e '
+            [
+              .manifests[]
+              | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")
+            ]
+            | length >= 2
+          ' "$RUNNER_TEMP/manifest.json"
+          amd64_digest=$(
+            jq -r '
+              .manifests[]
+              | select(.platform.os == "linux" and .platform.architecture == "amd64")
+              | .digest
+            ' "$RUNNER_TEMP/manifest.json"
+          )
+          arm64_digest=$(
+            jq -r '
+              .manifests[]
+              | select(.platform.os == "linux" and .platform.architecture == "arm64")
+              | .digest
+            ' "$RUNNER_TEMP/manifest.json"
+          )
+          test "$amd64_digest" != null
+          test "$arm64_digest" != null
+          actual_digest=$(
+            docker buildx imagetools inspect "$image_ref" \
+              | awk '$1 == "Digest:" {print $2; exit}'
+          )
+          test "$actual_digest" = "$EXPECTED_DIGEST"
+          {
+            echo "amd64_digest=$amd64_digest"
+            echo "arm64_digest=$arm64_digest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test and scan the published digest for both architectures
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          AMD64_DIGEST: ${{ steps.manifest.outputs.amd64_digest }}
+          ARM64_DIGEST: ${{ steps.manifest.outputs.arm64_digest }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          "$RELEASE_DIR/smoke-image.sh" "$IMAGE@$AMD64_DIGEST" linux/amd64
+          "$RELEASE_DIR/scan-image.sh" \
+            "$IMAGE@$AMD64_DIGEST" \
+            "$RUNNER_TEMP/trivy-cache-amd64"
+          "$RELEASE_DIR/smoke-image.sh" "$IMAGE@$ARM64_DIGEST" linux/arm64
+          "$RELEASE_DIR/scan-image.sh" \
+            "$IMAGE@$ARM64_DIGEST" \
+            "$RUNNER_TEMP/trivy-cache-arm64"
+
+      - name: Generate GitHub artifact attestation
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-name: ${{ needs.contract.outputs.image }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify GitHub artifact attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.contract.outputs.image }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: >-
+          gh attestation verify
+          "oci://$IMAGE@$DIGEST"
+          --repo "$GITHUB_REPOSITORY"
+
+      - name: Confirm candidate is not anonymously pullable
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io
+          if docker manifest inspect "$IMAGE@$DIGEST" >/dev/null 2>&1; then
+            echo "::error::$IMAGE@$DIGEST is anonymously pullable"
+            exit 1
+          fi
+
+      - name: Log back in to GHCR for promotion
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote the verified digest to the immutable release tag
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          IMAGE_TAG: ${{ needs.contract.outputs.image_tag }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE:$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$IMAGE_TAG appeared during verification"
+            exit 1
+          fi
+          docker buildx imagetools create \
+            --tag "$IMAGE:$IMAGE_TAG" \
+            "$IMAGE@$DIGEST"
+          actual_digest=$(
+            docker buildx imagetools inspect "$IMAGE:$IMAGE_TAG" \
+              | awk '$1 == "Digest:" {print $2; exit}'
+          )
+          test "$actual_digest" = "$DIGEST"
+
+      - name: Write release summary
+        env:
+          IMAGE: ${{ needs.contract.outputs.image }}
+          IMAGE_TAG: ${{ needs.contract.outputs.image_tag }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          SOURCE_COMMIT: ${{ needs.contract.outputs.source_commit }}
+        run: |
+          {
+            echo "## Private OpenAB image published"
+            echo
+            echo "- Image: \`$IMAGE:$IMAGE_TAG@$DIGEST\`"
+            echo "- Source: \`$SOURCE_COMMIT\`"
+            echo "- Platforms: \`linux/amd64\`, \`linux/arm64\`"
+            echo "- Package access: private; no consumer grants are made by this workflow"
+          } >> "$GITHUB_STEP_SUMMARY"
