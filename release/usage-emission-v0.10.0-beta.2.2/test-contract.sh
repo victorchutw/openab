@@ -3,7 +3,7 @@ set -euo pipefail
 
 release_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(git -C "$release_dir" rev-parse --show-toplevel)
-workflow="$repo_root/.github/workflows/publish-usage-emission-image.yml"
+workflow="$repo_root/.github/workflows/validate-usage-emission-release.yml"
 guide="$repo_root/docs/custom-images/private-usage-emission-image.md"
 validator="$release_dir/validate-release.sh"
 metadata="$release_dir/release.env"
@@ -48,29 +48,20 @@ while IFS= read -r action_ref; do
     || fail "GitHub Action is not pinned by full commit SHA: $action_ref"
 done < <(awk '/^[[:space:]]*uses:/ {print $2}' "$workflow")
 
-test "$(grep -Fc 'fetch-depth: 2' "$workflow")" = 3 \
+test "$(grep -Fc 'fetch-depth: 2' "$workflow")" = 2 \
   || fail "each exact source checkout must fetch its fixed parent"
 grep -F 'release/usage-emission-v0.10.0-beta.2' "$workflow" >/dev/null \
   || fail "workflow does not name the fixed release branch"
-grep -F 'usage-emission-v0.10.0-beta.2.1' "$workflow" >/dev/null \
+grep -F 'usage-emission-v0.10.0-beta.2.2' "$workflow" >/dev/null \
   || fail "workflow does not name the fixed annotated tag"
-grep -F "github.ref_type == 'tag'" "$workflow" >/dev/null \
-  || fail "publish job is not restricted to the release tag"
-# The GitHub expression must remain literal in the workflow source.
-# shellcheck disable=SC2016
-grep -F 'candidate-${{ github.run_id }}-${{ github.run_attempt }}' "$workflow" >/dev/null \
-  || fail "canonical build is not staged under a unique candidate tag"
-grep -F 'Smoke-test and scan the published digest for both architectures' "$workflow" >/dev/null \
-  || fail "published multi-architecture digest is not runtime-tested and scanned"
-grep -F 'Promote the verified digest to the immutable release tag' "$workflow" >/dev/null \
-  || fail "verified candidate digest is not promoted to the formal image tag"
+grep -F 'ubuntu-24.04-arm' "$workflow" >/dev/null \
+  || fail "workflow does not validate on a native arm64 runner"
 
-scan_line=$(grep -nF 'Smoke-test and scan the published digest for both architectures' "$workflow" \
-  | cut -d: -f1)
-promote_line=$(grep -nF 'Promote the verified digest to the immutable release tag' "$workflow" \
-  | cut -d: -f1)
-test "$scan_line" -lt "$promote_line" \
-  || fail "formal image tag can be created before published digest verification"
+if grep -En \
+  'packages:[[:space:]]*write|docker/login-action|actions/attest|push:[[:space:]]*true|^[[:space:]]{2}publish:' \
+  "$workflow"; then
+  fail "public release workflow must never publish a package"
+fi
 
 if grep -F 'org.opencontainers.image.source' "$workflow" "$dockerfile"; then
   fail "source label would make the first package publication inherit public repository access"
@@ -105,7 +96,11 @@ grep -F 'imagePullSecrets' "$guide" >/dev/null \
   || fail "guide does not configure the Kubernetes pull secret"
 grep -F 'tag@sha256' "$guide" >/dev/null \
   || fail "guide does not require an immutable tag-plus-digest reference"
-grep -F 'remove that repository grant' "$guide" >/dev/null \
-  || fail "guide does not remove the public repository Actions grant after publication"
+grep -F 'public fork has no package write permission' "$guide" >/dev/null \
+  || fail "guide does not explain the private publisher boundary"
+grep -F '{{json .Provenance}}' "$guide" >/dev/null \
+  || fail "guide does not verify attached provenance"
+grep -F '{{json .SBOM}}' "$guide" >/dev/null \
+  || fail "guide does not verify the attached SBOM"
 
 printf 'release contract tests passed\n'

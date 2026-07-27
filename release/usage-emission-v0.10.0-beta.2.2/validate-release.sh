@@ -23,12 +23,12 @@ expect() {
 }
 
 expect RELEASE_BRANCH 'release/usage-emission-v0.10.0-beta.2'
-expect RELEASE_TAG 'usage-emission-v0.10.0-beta.2.1'
+expect RELEASE_TAG 'usage-emission-v0.10.0-beta.2.2'
 expect SOURCE_BRANCH 'patch/usage-emission-v0.10.0-beta.2'
 expect SOURCE_COMMIT 'c002be53146d0d271a4a199970e8d66ee34d6c5b'
 expect SOURCE_PARENT '967270087ab74b32bcba9f6bc89a402e7abc3aca'
 expect IMAGE 'ghcr.io/victorchutw/openab'
-expect IMAGE_TAG '0.10.0-beta.2-codex-usage.1'
+expect IMAGE_TAG '0.10.0-beta.2-codex-usage.2'
 expect OPENAB_VERSION '0.10.0'
 expect NPM_VERSION '12.0.1'
 expect CODEX_ACP_VERSION '1.1.4'
@@ -55,9 +55,9 @@ git -C "$repo_root" merge-base --is-ancestor "$SOURCE_COMMIT" HEAD \
 
 while IFS= read -r changed_file; do
   case "$changed_file" in
-    .github/workflows/publish-usage-emission-image.yml | \
+    .github/workflows/validate-usage-emission-release.yml | \
     docs/custom-images/private-usage-emission-image.md | \
-    release/usage-emission-v0.10.0-beta.2.1/*)
+    release/usage-emission-v0.10.0-beta.2.2/*)
       ;;
     *)
       fail "release branch changes source or an unapproved path: $changed_file"
