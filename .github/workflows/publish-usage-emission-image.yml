@@ -62,6 +62,7 @@ jobs:
         with:
           ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
           path: source
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Verify exact source lineage
@@ -118,6 +119,7 @@ jobs:
         with:
           ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
           path: source
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Stage release packaging around the exact source
@@ -181,6 +183,7 @@ jobs:
         with:
           ref: c002be53146d0d271a4a199970e8d66ee34d6c5b
           path: source
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Stage release packaging around the exact source

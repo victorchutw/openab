@@ -48,6 +48,8 @@ while IFS= read -r action_ref; do
     || fail "GitHub Action is not pinned by full commit SHA: $action_ref"
 done < <(awk '/^[[:space:]]*uses:/ {print $2}' "$workflow")
 
+test "$(grep -Fc 'fetch-depth: 2' "$workflow")" = 3 \
+  || fail "each exact source checkout must fetch its fixed parent"
 grep -F 'release/usage-emission-v0.10.0-beta.2' "$workflow" >/dev/null \
   || fail "workflow does not name the fixed release branch"
 grep -F 'usage-emission-v0.10.0-beta.2.1' "$workflow" >/dev/null \
