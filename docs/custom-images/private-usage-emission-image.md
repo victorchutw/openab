@@ -107,15 +107,15 @@ kubectl --namespace openab create secret generic openab-ghcr \
 Reference the secret and exact image digest in Helm values:
 
 ```yaml
+image:
+  pullPolicy: IfNotPresent
+
 imagePullSecrets:
   - name: openab-ghcr
 
 agents:
   codex:
-    image:
-      repository: ghcr.io/victorchutw/openab
-      tag: "0.10.0-beta.2-codex-usage.2@sha256:<digest-provided-by-owner>"
-      pullPolicy: IfNotPresent
+    image: "ghcr.io/victorchutw/openab:0.10.0-beta.2-codex-usage.2@sha256:<digest-provided-by-owner>"
 ```
 
 Confirm the running pod reports the same image ID:
